@@ -42,7 +42,8 @@
 <aside class="sidebar py-3" id="app-sidebar">
     <div class="px-3 mb-4 text-white fw-bold">{{ config('app.name', 'MyBill') }}</div>
     @if(auth()->user()->hasRole('Super Admin'))
-        <a class="active" href="{{ route('super.dashboard') }}"><i class="bi bi-grid me-2"></i><span class="label">Dashboard</span></a>
+        <a class="{{ request()->routeIs('super.dashboard') ? 'active' : '' }}" href="{{ route('super.dashboard') }}"><i class="bi bi-grid me-2"></i><span class="label">Dashboard</span></a>
+        <a class="{{ request()->routeIs('super.maintenance.*') ? 'active' : '' }}" href="{{ route('super.maintenance.index') }}"><i class="bi bi-tools me-2"></i><span class="label">Server maintenance</span></a>
         <a href="{{ route('super.vendors.index') }}"><i class="bi bi-building me-2"></i><span class="label">Vendors</span></a>
         <a href="{{ route('super.subscriptions.index') }}"><i class="bi bi-credit-card me-2"></i><span class="label">Plans & subscriptions</span></a>
     @else

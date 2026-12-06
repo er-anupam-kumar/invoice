@@ -4,6 +4,7 @@ use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\Auth\LoginController;
 use App\Http\Controllers\PasswordController;
 use App\Http\Controllers\SuperAdmin\DashboardController as SuperDashboard;
+use App\Http\Controllers\SuperAdmin\MaintenanceController;
 use App\Http\Controllers\SuperAdmin\VendorController;
 use App\Http\Controllers\SuperAdmin\SubscriptionController as SuperSubscriptionController;
 use App\Http\Controllers\Vendor\DashboardController as VendorDashboard;
@@ -41,6 +42,8 @@ Route::middleware('auth')->group(function () {
 
     Route::prefix('super')->name('super.')->group(function () {
         Route::get('/', SuperDashboard::class)->name('dashboard');
+        Route::get('/maintenance', [MaintenanceController::class, 'index'])->name('maintenance.index');
+        Route::post('/maintenance/run', [MaintenanceController::class, 'execute'])->middleware('throttle:6,1')->name('maintenance.run');
         Route::get('/vendors', [VendorController::class, 'index'])->name('vendors.index');
         Route::post('/vendors', [VendorController::class, 'store'])->name('vendors.store');
         Route::patch('/vendors/{vendor}/status', [VendorController::class, 'updateStatus'])->name('vendors.status');
