@@ -13,6 +13,13 @@
 <div class="col-md-2"><label class="form-label">Mobile</label><input name="mobile" class="form-control" value="{{ old('mobile') }}"></div>
 <div class="col-md-1"><label class="form-label">Status</label><select name="status" class="form-select"><option value="active">Active</option><option value="suspended">Suspended</option></select></div>
 <div class="col-md-12"><label class="form-label">Address</label><input name="address" class="form-control" value="{{ old('address') }}"></div>
+<div class="col-12"><hr class="my-1"><h6 class="mb-0">Initial business</h6></div>
+<div class="col-md-4"><label class="form-label">Business name</label><input name="business_name" class="form-control" value="{{ old('business_name') }}" placeholder="Defaults to vendor name if left blank"></div>
+<div class="col-md-4"><label class="form-label">Business legal name</label><input name="business_legal_name" class="form-control" value="{{ old('business_legal_name') }}"></div>
+<div class="col-md-4"><label class="form-label">Business GSTIN</label><input name="business_gstin" maxlength="15" class="form-control" value="{{ old('business_gstin') }}"></div>
+<div class="col-md-4"><label class="form-label">Business state</label><input name="business_state" class="form-control" value="{{ old('business_state') }}"></div>
+<div class="col-md-2"><label class="form-label">State code</label><input name="business_state_code" maxlength="2" class="form-control" value="{{ old('business_state_code') }}"></div>
+<div class="col-md-6"><label class="form-label">Business address</label><input name="business_address" class="form-control" value="{{ old('business_address') }}" placeholder="Defaults to vendor address"></div>
 <div class="col-12"><button class="btn btn-primary">Create vendor</button></div>
 </form>
 @if($errors->any())<div class="alert alert-danger mt-3 mb-0">{{ $errors->first() }}</div>@endif

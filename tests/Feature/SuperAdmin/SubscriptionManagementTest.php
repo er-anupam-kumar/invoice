@@ -2,8 +2,8 @@
 
 namespace Tests\Feature\SuperAdmin;
 
-use App\Models\SubscriptionPlan;
 use App\Models\Business;
+use App\Models\SubscriptionPlan;
 use App\Models\User;
 use App\Models\Vendor;
 use App\Models\VendorSubscription;
@@ -147,6 +147,42 @@ class SubscriptionManagementTest extends TestCase
             ]))
             ->assertRedirect(route('vendor.staff.index'))
             ->assertSessionHasErrors(['subscription' => 'Your current plan allows up to 1 active staff accounts.']);
+    }
+
+    public function test_vendor_onboarding_creates_an_initial_business(): void
+    {
+        Role::findOrCreate('Vendor Owner', 'web');
+        $admin = User::factory()->create();
+        $admin->assignRole(Role::findOrCreate('Super Admin', 'web'));
+
+        $this->actingAs($admin)
+            ->post(route('super.vendors.store'), [
+                'name' => 'Vendor',
+                'owner_name' => 'Business Owner',
+                'email' => 'owner@example.com',
+                'status' => 'active',
+                'business_name' => 'Retail Business',
+                'business_legal_name' => 'Retail Business Pvt Ltd',
+                'business_gstin' => '10ABCDE1234F1Z5',
+                'business_state' => 'Bihar',
+                'business_state_code' => '10',
+                'business_address' => 'Patna, Bihar',
+            ])
+            ->assertRedirect(route('super.vendors.index'));
+
+        $vendor = Vendor::where('email', 'owner@example.com')->firstOrFail();
+        $this->assertDatabaseHas('businesses', [
+            'vendor_id' => $vendor->id,
+            'name' => 'Retail Business',
+            'legal_name' => 'Retail Business Pvt Ltd',
+            'gstin' => '10ABCDE1234F1Z5',
+            'state_code' => '10',
+            'address' => 'Patna, Bihar',
+        ]);
+        $this->assertDatabaseHas('users', [
+            'vendor_id' => $vendor->id,
+            'email' => 'owner@example.com',
+        ]);
     }
 
     public function test_expired_subscription_redirects_vendor_from_business_work_to_subscription_page(): void

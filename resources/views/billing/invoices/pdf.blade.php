@@ -13,15 +13,18 @@
         .right { text-align: right; }
         .bold { font-weight: bold; }
         .muted { color: #444; }
-        .seller-name { font-size: 14px; font-weight: bold; margin-bottom: 2px; }
+        .seller-header td { border: 1px solid #444; padding: 7px; text-align: left; }
+        .seller-name { font-size: 22px; font-weight: bold; margin-bottom: 3px; text-align: left; }
         .section { background: #b7cde4; font-weight: bold; text-align: center; }
         .field { font-weight: bold; white-space: nowrap; }
         .items { table-layout: fixed; font-size: 7px; }
         .items th { background: #c4d5e7; font-weight: bold; text-align: center; padding: 3px 2px; }
         .items td { padding: 3px 2px; }
-        .summary { width: 100%; margin-top: 5px; }
+        .summary { width: 100%; margin-top: 5px; table-layout: fixed; }
         .summary td, .summary th { padding: 3px 5px; }
         .summary-footer td { vertical-align: bottom; }
+        .word-summary { margin-bottom: 8px; }
+        .word-summary td { padding: 5px; }
         .signature-space { height: 28px; }
         .bank { margin-top: 7px; }
         .sign { text-align: right; padding-top: 24px; }
@@ -30,10 +33,10 @@
     </style>
 </head>
 <body>
-    <table class="plain seller-header">
+    <table class="seller-header">
         <colgroup><col style="width:82%"><col style="width:18%"></colgroup>
         <tr>
-            <td class="center">
+            <td>
                 @if($business->logo && file_exists(public_path('storage/'.$business->logo)))
                     <div><img src="{{ public_path('storage/'.$business->logo) }}" style="max-width:70px;max-height:42px"></div>
                 @endif
@@ -44,7 +47,7 @@
                     @if($business->pan) &nbsp; PAN : {{ $business->pan }} @endif
                 </div>
             </td>
-            <td class="right nowrap" style="width: 18%">
+            <td class="nowrap" style="width: 18%">
                 State Code : {{ $business->state_code ?: '-' }}
             </td>
         </tr>
@@ -86,34 +89,36 @@
     </table>
 
     @php
-        $isInterState = $invoice->igst_total > 0
-            || ($invoice->place_of_supply && $business->state_code && $invoice->place_of_supply !== $business->state_code);
+        $hasTaxJurisdiction = $business->state_code && $invoice->place_of_supply;
+        $isInterState = $hasTaxJurisdiction
+            ? (string) $invoice->place_of_supply !== (string) $business->state_code
+            : (float) $invoice->igst_total > 0;
     @endphp
     <table class="items" style="margin-top:5px">
         <thead>
             <tr>
                 <th rowspan="2" style="width:4%">Sl.</th>
-                <th rowspan="2" style="width:17%">Name of Product</th>
+                <th rowspan="2" style="width:{{ $isInterState ? '30%' : '24%' }}">Name of Product</th>
                 <th rowspan="2" style="width:7%">HSN/SAC</th>
                 <th rowspan="2" style="width:4%">QTY</th>
                 <th rowspan="2" style="width:4%">Unit</th>
-                <th rowspan="2" style="width:7%">Rate</th>
-                <th rowspan="2" style="width:9%">Taxable Value</th>
+                <th rowspan="2" style="width:{{ $isInterState ? '8%' : '7%' }}">Rate</th>
+                <th rowspan="2" style="width:{{ $isInterState ? '12%' : '10%' }}">Taxable Value</th>
                 @if($isInterState)
-                    <th colspan="2" style="width:13%">IGST</th>
-                    <th colspan="2" style="width:13%">CGST</th>
-                    <th colspan="2" style="width:13%">SGST</th>
+                    <th colspan="2" style="width:19%">IGST</th>
                 @else
-                    <th colspan="2" style="width:13%">CGST</th>
-                    <th colspan="2" style="width:13%">SGST</th>
-                    <th colspan="2" style="width:13%">IGST</th>
+                    <th colspan="2" style="width:15%">CGST</th>
+                    <th colspan="2" style="width:15%">SGST</th>
                 @endif
-                <th rowspan="2" style="width:9%">Total</th>
+                <th rowspan="2" style="width:{{ $isInterState ? '12%' : '10%' }}">Total</th>
             </tr>
             <tr>
-                @for($taxColumn = 0; $taxColumn < 3; $taxColumn++)
-                    <th style="width:5%">Rate</th><th style="width:8%">Amount</th>
-                @endfor
+                @if($isInterState)
+                    <th style="width:6%">Rate</th><th style="width:13%">Amount</th>
+                @else
+                    <th style="width:5%">Rate</th><th style="width:10%">Amount</th>
+                    <th style="width:5%">Rate</th><th style="width:10%">Amount</th>
+                @endif
             </tr>
         </thead>
         <tbody>
@@ -123,13 +128,10 @@
                     $taxFields = $isInterState
                         ? [
                             ['rate' => (float) $item->gst_rate, 'amount' => (float) $item->igst],
-                            ['rate' => 0, 'amount' => (float) $item->cgst],
-                            ['rate' => 0, 'amount' => (float) $item->sgst],
                         ]
                         : [
                             ['rate' => $halfRate, 'amount' => (float) $item->cgst],
                             ['rate' => $halfRate, 'amount' => (float) $item->sgst],
-                            ['rate' => 0, 'amount' => (float) $item->igst],
                         ];
                 @endphp
                 <tr>
@@ -152,28 +154,26 @@
                 <td class="right">₹ {{ number_format((float) $invoice->taxable_value, 2) }}</td>
                 @if($isInterState)
                     <td></td><td class="right">₹ {{ number_format((float) $invoice->igst_total, 2) }}</td>
-                    <td></td><td class="right">₹ {{ number_format((float) $invoice->cgst_total, 2) }}</td>
-                    <td></td><td class="right">₹ {{ number_format((float) $invoice->sgst_total, 2) }}</td>
                 @else
                     <td></td><td class="right">₹ {{ number_format((float) $invoice->cgst_total, 2) }}</td>
                     <td></td><td class="right">₹ {{ number_format((float) $invoice->sgst_total, 2) }}</td>
-                    <td></td><td class="right">₹ {{ number_format((float) $invoice->igst_total, 2) }}</td>
                 @endif
                 <td class="right">₹ {{ number_format((float) $invoice->grand_total, 2) }}</td>
             </tr>
         </tbody>
     </table>
 
-    <table class="plain summary">
+    <table class="summary">
         <colgroup><col style="width:58%"><col style="width:42%"></colgroup>
         <tr>
-            <td class="plain" style="vertical-align:top">
-                <div class="center bold">Total Invoice Amount in words</div>
-                <div class="amount-words">{{ $amountInWords }}</div>
-                <div class="right" style="margin-top:12px">
-                    <span class="bold">Taxable Value</span>
-                    &nbsp;&nbsp; ₹ {{ number_format((float) $invoice->taxable_value, 2) }}
-                </div>
+            <td style="vertical-align:top">
+                <table class="word-summary">
+                    <tr><td class="center bold">Total Invoice Amount in words</td></tr>
+                    <tr><td class="amount-words">{{ $amountInWords }}</td></tr>
+                </table>
+                <table>
+                    <tr><td class="field">Taxable Value</td><td class="right">₹ {{ number_format((float) $invoice->taxable_value, 2) }}</td></tr>
+                </table>
                 <div class="bank">
                     <div class="center bold">Bank and Payment Details</div>
                     @if($bankAccount = $business->bankAccounts->first())
@@ -189,7 +189,7 @@
                     @endif
                 </div>
             </td>
-            <td class="plain" style="vertical-align:top">
+            <td style="vertical-align:top">
                 <table class="totals">
                     <colgroup><col style="width:68%"><col style="width:32%"></colgroup>
                     <tr><td class="field">Subtotal</td><td class="right">₹ {{ number_format((float) $invoice->subtotal, 2) }}</td></tr>
@@ -211,8 +211,8 @@
             </td>
         </tr>
         <tr class="summary-footer">
-            <td class="plain muted">Due Date: {{ $invoice->due_date?->format('d-m-Y') ?: '-' }}</td>
-            <td class="plain sign">For, {{ $business->name }}<div class="signature-space"></div>Authorised Signatory</td>
+            <td class="muted">Due Date: {{ $invoice->due_date?->format('d-m-Y') ?: '-' }}</td>
+            <td class="sign">For, {{ $business->name }}<div class="signature-space"></div>Authorised Signatory</td>
         </tr>
     </table>
 </body>

@@ -1,25 +1,25 @@
 <?php
 
-use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\Auth\LoginController;
+use App\Http\Controllers\Business\CustomerController;
+use App\Http\Controllers\Business\ExpenseController;
+use App\Http\Controllers\Business\InventoryController;
+use App\Http\Controllers\Business\InvoiceController;
+use App\Http\Controllers\Business\PaymentController;
+use App\Http\Controllers\Business\ProductController;
+use App\Http\Controllers\Business\PurchaseController;
+use App\Http\Controllers\Business\ReportController;
+use App\Http\Controllers\Business\SupplierController;
 use App\Http\Controllers\PasswordController;
 use App\Http\Controllers\SuperAdmin\DashboardController as SuperDashboard;
 use App\Http\Controllers\SuperAdmin\MaintenanceController;
-use App\Http\Controllers\SuperAdmin\VendorController;
 use App\Http\Controllers\SuperAdmin\SubscriptionController as SuperSubscriptionController;
-use App\Http\Controllers\Vendor\DashboardController as VendorDashboard;
+use App\Http\Controllers\SuperAdmin\VendorController;
 use App\Http\Controllers\Vendor\BusinessController;
-use App\Http\Controllers\Vendor\SubscriptionController as VendorSubscriptionController;
-use App\Http\Controllers\Business\InvoiceController;
-use App\Http\Controllers\Business\CustomerController;
-use App\Http\Controllers\Business\PurchaseController;
-use App\Http\Controllers\Business\PaymentController;
-use App\Http\Controllers\Business\ExpenseController;
-use App\Http\Controllers\Business\InventoryController;
-use App\Http\Controllers\Business\ReportController;
+use App\Http\Controllers\Vendor\DashboardController as VendorDashboard;
 use App\Http\Controllers\Vendor\StaffController;
-use App\Http\Controllers\Business\ProductController;
-use App\Http\Controllers\Business\SupplierController;
+use App\Http\Controllers\Vendor\SubscriptionController as VendorSubscriptionController;
+use Illuminate\Support\Facades\Route;
 
 Route::get('/', function () {
     return auth()->check() ? redirect()->route('dashboard') : redirect()->route('login');
@@ -34,6 +34,7 @@ Route::post('/logout', [LoginController::class, 'destroy'])->middleware('auth')-
 Route::middleware('auth')->group(function () {
     Route::get('/dashboard', function () {
         $user = auth()->user();
+
         return redirect()->route($user->hasRole('Super Admin') ? 'super.dashboard' : 'vendor.dashboard');
     })->name('dashboard');
 
@@ -95,7 +96,13 @@ Route::middleware('auth')->group(function () {
         Route::patch('/products/{product}/status', [ProductController::class, 'toggleStatus'])->name('products.status');
         Route::get('/invoices', [InvoiceController::class, 'index'])->name('invoices.index');
         Route::get('/invoices/create', [InvoiceController::class, 'create'])->name('invoices.create');
+        Route::get('/invoices/search/products', [InvoiceController::class, 'searchProducts'])->name('invoices.search.products');
+        Route::get('/invoices/search/customers', [InvoiceController::class, 'searchCustomers'])->name('invoices.search.customers');
+        Route::get('/invoices/customer-phone-match', [InvoiceController::class, 'matchCustomerPhone'])->name('invoices.customer-phone-match');
         Route::post('/invoices', [InvoiceController::class, 'store'])->name('invoices.store');
+        Route::get('/invoices/{invoice}/edit', [InvoiceController::class, 'edit'])->name('invoices.edit');
+        Route::put('/invoices/{invoice}', [InvoiceController::class, 'update'])->name('invoices.update');
+        Route::patch('/invoices/{invoice}/cancel', [InvoiceController::class, 'cancel'])->name('invoices.cancel');
         Route::get('/invoices/{invoice}/pdf', [InvoiceController::class, 'pdf'])->name('invoices.pdf');
     });
 });

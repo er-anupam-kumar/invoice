@@ -50,7 +50,7 @@ class ProductVariantInvoiceTest extends TestCase
                     'unit' => 'pack',
                     'purchase_price' => 6,
                     'selling_price' => 12,
-                    'opening_stock' => 10,
+                    'opening_stock' => 1,
                     'minimum_stock' => 1,
                 ],
                 [
@@ -69,25 +69,115 @@ class ProductVariantInvoiceTest extends TestCase
 
         $product = Product::where('business_id', $business->id)->where('sku', 'RICE')->firstOrFail();
         $variant = ProductVariant::where('sku', 'RICE-500G')->firstOrFail();
+        $otherBusiness = Business::create([
+            'vendor_id' => $vendor->id,
+            'name' => 'Other Retail Business',
+            'state_code' => '10',
+        ]);
+        Product::create([
+            'vendor_id' => $vendor->id,
+            'business_id' => $otherBusiness->id,
+            'name' => 'Rice from another business',
+            'sku' => 'RICE-OTHER',
+            'type' => 'product',
+            'unit' => 'kg',
+            'selling_price' => 20,
+            'gst_rate' => 5,
+            'current_stock' => 0,
+            'is_active' => true,
+        ]);
+        $customer = Customer::create([
+            'vendor_id' => $vendor->id,
+            'business_id' => $business->id,
+            'name' => 'Walk-in Customer',
+            'phone' => '98765 43210',
+            'is_active' => true,
+        ]);
+        Customer::create([
+            'vendor_id' => $vendor->id,
+            'business_id' => $otherBusiness->id,
+            'name' => 'Walk-in Customer from another business',
+            'phone' => '9876543210',
+            'is_active' => true,
+        ]);
 
         $invoiceFormResponse = $this->get(route('business.invoices.create'));
         self::assertSame(200, $invoiceFormResponse->getStatusCode());
         $invoiceFormResponse
             ->assertSee('1006')
-            ->assertSee('500 g')
-            ->assertSee('Search customers by name or mobile number')
+            ->assertDontSee('Search customers by name or mobile number')
+            ->assertDontSee('Manage customers')
+            ->assertDontSee('RICE-500G')
+            ->assertDontSee('Walk-in Customer')
+            ->assertSee('placeholder="Type a name or mobile number"', false)
             ->assertSee('Search product, SKU or barcode')
+            ->assertSee('placeholder="Enter item description"', false)
+            ->assertSee('<label class="save-product-option"', false)
+            ->assertSee('<span class="save-product-label">Save this item to products</span>', false)
+            ->assertDontSee('name="items[0][sku]"', false)
+            ->assertDontSee('name="items[0][opening_stock]"', false)
+            ->assertSee('id="add-item"', false)
+            ->assertSee('data-bs-target="#additional-invoice-details"', false)
+            ->assertSee('class="collapse" id="additional-invoice-details"', false)
+            ->assertSee('id="new-customer-fields"', false)
+            ->assertSee('col-12 col-md-4 col-lg', false)
+            ->assertSee('min-height: 25vh', false)
+            ->assertSee('class="card-body invoice-footer-body"', false)
             ->assertSee('id="customer-suggestions"', false)
             ->assertSee('data-role="product-suggestions"', false)
-            ->assertSee('Estimated invoice total')
+            ->assertSee("const businessStateCode = String('10');", false)
+            ->assertDontSee('Estimated invoice total')
+            ->assertDontSee('Intra-state · CGST + SGST')
+            ->assertDontSee('Inter-state · IGST')
             ->assertSee('Grand total (tentative)');
 
-        $customer = Customer::create([
-            'vendor_id' => $vendor->id,
-            'business_id' => $business->id,
-            'name' => 'Walk-in Customer',
-            'is_active' => true,
-        ]);
+        $productSearchResponse = $this->getJson(route('business.invoices.search.products', ['q' => 'RICE']));
+        self::assertSame(200, $productSearchResponse->getStatusCode(), $productSearchResponse->getContent());
+        $productSearchResults = $productSearchResponse->json();
+        self::assertCount(1, $productSearchResults);
+        self::assertSame($product->id, $productSearchResults[0]['id']);
+        self::assertSame('500 g', $productSearchResults[0]['variants'][0]['name']);
+        $customerSearchResponse = $this->getJson(route('business.invoices.search.customers', ['q' => 'Walk-in']));
+        self::assertSame(200, $customerSearchResponse->getStatusCode(), $customerSearchResponse->getContent());
+        $customerSearchResults = $customerSearchResponse->json();
+        self::assertCount(1, $customerSearchResults);
+        self::assertSame($customer->id, $customerSearchResults[0]['id']);
+        $customerPhoneSearchResponse = $this->getJson(route('business.invoices.search.customers', ['q' => '+91 9876543210']));
+        self::assertSame(200, $customerPhoneSearchResponse->getStatusCode(), $customerPhoneSearchResponse->getContent());
+        self::assertSame($customer->id, $customerPhoneSearchResponse->json()[0]['id']);
+        $phoneMatchResponse = $this->getJson(route('business.invoices.customer-phone-match', ['phone' => '+91 9876543210']));
+        self::assertSame(200, $phoneMatchResponse->getStatusCode(), $phoneMatchResponse->getContent());
+        self::assertSame($customer->id, $phoneMatchResponse->json()['customer']['id']);
+        $noPhoneMatchResponse = $this->getJson(route('business.invoices.customer-phone-match', ['phone' => '9991234567']));
+        self::assertNull($noPhoneMatchResponse->json()['customer']);
+        for ($index = 1; $index <= 12; $index++) {
+            Product::create([
+                'vendor_id' => $vendor->id,
+                'business_id' => $business->id,
+                'name' => 'Bulk search product '.$index,
+                'type' => 'product',
+                'unit' => 'pcs',
+                'selling_price' => 10,
+                'gst_rate' => 0,
+                'current_stock' => 0,
+                'is_active' => true,
+            ]);
+            Customer::create([
+                'vendor_id' => $vendor->id,
+                'business_id' => $business->id,
+                'name' => 'Bulk search customer '.$index,
+                'is_active' => true,
+            ]);
+        }
+        $bulkSearchResponse = $this->getJson(route('business.invoices.search.products', ['q' => 'Bulk search product']));
+        self::assertSame(200, $bulkSearchResponse->getStatusCode(), $bulkSearchResponse->getContent());
+        $bulkSearchResults = $bulkSearchResponse->json();
+        self::assertCount(10, $bulkSearchResults);
+        $bulkCustomerSearchResponse = $this->getJson(route('business.invoices.search.customers', ['q' => 'Bulk search customer']));
+        self::assertSame(200, $bulkCustomerSearchResponse->getStatusCode(), $bulkCustomerSearchResponse->getContent());
+        self::assertCount(10, $bulkCustomerSearchResponse->json());
+        $this->getJson(route('business.invoices.search.customers', ['q' => 'x']))
+            ->assertUnprocessable();
 
         $invoiceResponse = $this->post(route('business.invoices.store'), [
             'customer_id' => $customer->id,
@@ -124,7 +214,7 @@ class ProductVariantInvoiceTest extends TestCase
         ]);
         $this->assertDatabaseHas('product_variants', [
             'id' => $variant->id,
-            'current_stock' => 8,
+            'current_stock' => -1,
         ]);
         $this->assertSame(1, Invoice::where('business_id', $business->id)->count());
     }
@@ -162,8 +252,6 @@ class ProductVariantInvoiceTest extends TestCase
             'items' => [
                 [
                     'save_as_product' => '1',
-                    'sku' => 'INLINE-RICE',
-                    'opening_stock' => 5,
                     'description' => 'New rice',
                     'hsn_sac' => '1006',
                     'quantity' => 2,
@@ -179,7 +267,7 @@ class ProductVariantInvoiceTest extends TestCase
         $response->assertSessionHasNoErrors();
 
         $customer = Customer::where('business_id', $business->id)->where('email', 'walkin@example.com')->firstOrFail();
-        $product = Product::where('business_id', $business->id)->where('sku', 'INLINE-RICE')->firstOrFail();
+        $product = Product::where('business_id', $business->id)->where('name', 'New rice')->firstOrFail();
         $invoice = Invoice::where('business_id', $business->id)->firstOrFail();
         $this->assertDatabaseHas('invoices', [
             'id' => $invoice->id,
@@ -192,11 +280,13 @@ class ProductVariantInvoiceTest extends TestCase
         ]);
         $this->assertDatabaseHas('products', [
             'id' => $product->id,
-            'current_stock' => 3,
+            'sku' => null,
+            'opening_stock' => 999999,
+            'current_stock' => 999997,
         ]);
         $this->assertDatabaseHas('stock_movements', [
             'product_id' => $product->id,
-            'quantity' => 5,
+            'quantity' => 999999,
             'movement_type' => 'opening',
         ]);
         $this->assertDatabaseHas('stock_movements', [
@@ -214,12 +304,12 @@ class ProductVariantInvoiceTest extends TestCase
             ->assertOk()
             ->assertSee('Edit product')
             ->assertSee('New rice')
-            ->assertSee('INLINE-RICE');
+            ->assertDontSee('INLINE-RICE');
         $this->get(route('business.invoices.create'))
             ->assertOk()
-            ->assertSee('Walk-in Customer')
-            ->assertSee('9876543210')
-            ->assertSee('New rice');
+            ->assertDontSee('Walk-in Customer')
+            ->assertDontSee('9876543210')
+            ->assertDontSee('New rice');
     }
 
     public function test_invoice_does_not_adjust_stock_for_a_catalog_service(): void
@@ -287,7 +377,7 @@ class ProductVariantInvoiceTest extends TestCase
         $this->assertDatabaseMissing('stock_movements', ['product_id' => $service->id]);
     }
 
-    public function test_invoice_rejects_a_new_product_with_insufficient_opening_stock(): void
+    public function test_invoice_assigns_default_stock_to_a_new_product_without_stock_input(): void
     {
         $vendor = Vendor::create([
             'name' => 'Vendor',
@@ -295,7 +385,7 @@ class ProductVariantInvoiceTest extends TestCase
             'email' => 'owner@example.com',
             'status' => 'active',
         ]);
-        Business::create([
+        $business = Business::create([
             'vendor_id' => $vendor->id,
             'name' => 'Retail Business',
             'state' => 'Bihar',
@@ -314,7 +404,6 @@ class ProductVariantInvoiceTest extends TestCase
                 'items' => [
                     [
                         'save_as_product' => '1',
-                        'opening_stock' => 1,
                         'description' => 'Unpersisted product',
                         'quantity' => 2,
                         'unit' => 'pcs',
@@ -324,14 +413,27 @@ class ProductVariantInvoiceTest extends TestCase
                     ],
                 ],
             ])
-            ->assertRedirect()
-            ->assertSessionHasErrors([
-                'items.0.opening_stock' => 'Opening stock must cover the quantity on this invoice.',
-            ]);
+            ->assertRedirect(route('business.invoices.index'))
+            ->assertSessionHasNoErrors();
 
-        $this->assertDatabaseCount('invoices', 0);
-        $this->assertDatabaseCount('customers', 0);
-        $this->assertDatabaseCount('products', 0);
+        $product = Product::where('business_id', $business->id)->where('name', 'Unpersisted product')->firstOrFail();
+        $this->assertDatabaseHas('products', [
+            'id' => $product->id,
+            'sku' => null,
+            'opening_stock' => 999999,
+            'current_stock' => 999997,
+        ]);
+        $this->assertDatabaseHas('stock_movements', [
+            'product_id' => $product->id,
+            'quantity' => 999999,
+            'movement_type' => 'opening',
+        ]);
+        $this->assertDatabaseHas('stock_movements', [
+            'product_id' => $product->id,
+            'quantity' => -2,
+            'movement_type' => 'sale',
+        ]);
+        $this->assertDatabaseCount('invoices', 1);
     }
 
     public function test_product_creation_rejects_a_duplicate_name_ignoring_case(): void
@@ -475,7 +577,6 @@ class ProductVariantInvoiceTest extends TestCase
                 'items' => [
                     [
                         'save_as_product' => '1',
-                        'opening_stock' => 1,
                         'description' => 'rIcE',
                         'quantity' => 1,
                         'unit' => 'kg',
@@ -492,5 +593,117 @@ class ProductVariantInvoiceTest extends TestCase
 
         $this->assertDatabaseCount('invoices', 0);
         $this->assertDatabaseCount('products', 1);
+    }
+
+    public function test_invoice_can_be_edited_and_recalculates_totals_and_stock(): void
+    {
+        $vendor = Vendor::create([
+            'name' => 'Vendor',
+            'owner_name' => 'Owner',
+            'email' => 'owner@example.com',
+            'status' => 'active',
+        ]);
+        $business = Business::create([
+            'vendor_id' => $vendor->id,
+            'name' => 'Retail Business',
+            'state' => 'Bihar',
+            'state_code' => '10',
+        ]);
+        $owner = User::factory()->create(['vendor_id' => $vendor->id]);
+        $owner->assignRole(Role::findOrCreate('Vendor Owner', 'web'));
+        $customer = Customer::create([
+            'vendor_id' => $vendor->id,
+            'business_id' => $business->id,
+            'name' => 'Walk-in Customer',
+            'is_active' => true,
+        ]);
+        $product = Product::create([
+            'vendor_id' => $vendor->id,
+            'business_id' => $business->id,
+            'name' => 'Rice',
+            'type' => 'product',
+            'unit' => 'kg',
+            'selling_price' => 10,
+            'gst_rate' => 0,
+            'current_stock' => 3,
+            'is_active' => true,
+        ]);
+        $invoice = Invoice::create([
+            'vendor_id' => $vendor->id,
+            'business_id' => $business->id,
+            'customer_id' => $customer->id,
+            'number' => 'INV-EDIT-1',
+            'type' => 'tax_invoice',
+            'status' => 'issued',
+            'invoice_date' => '2026-12-06',
+            'place_of_supply' => '10',
+            'subtotal' => 20,
+            'taxable_value' => 20,
+            'grand_total' => 20,
+            'balance_due' => 20,
+        ]);
+        $invoice->items()->create([
+            'product_id' => $product->id,
+            'description' => 'Rice',
+            'quantity' => 2,
+            'unit' => 'kg',
+            'rate' => 10,
+            'taxable_amount' => 20,
+            'gst_rate' => 0,
+            'cgst' => 0,
+            'sgst' => 0,
+            'igst' => 0,
+            'line_total' => 20,
+        ]);
+
+        $this->actingAs($owner)
+            ->get(route('business.invoices.edit', $invoice))
+            ->assertOk()
+            ->assertSee('Edit invoice');
+
+        $this->put(route('business.invoices.update', $invoice), [
+            'customer_id' => $customer->id,
+            'invoice_type' => 'tax_invoice',
+            'invoice_date' => '2026-12-06',
+            'place_of_supply_state_code' => '10',
+            'items' => [
+                [
+                    'product_id' => $product->id,
+                    'description' => 'Premium rice',
+                    'quantity' => 3,
+                    'unit' => 'kg',
+                    'rate' => 20,
+                    'discount' => 0,
+                    'gst_rate' => 5,
+                ],
+            ],
+        ])->assertRedirect(route('business.invoices.index'));
+
+        $this->assertDatabaseHas('invoices', [
+            'id' => $invoice->id,
+            'grand_total' => 63,
+            'balance_due' => 63,
+        ]);
+        $this->assertDatabaseHas('invoice_items', [
+            'invoice_id' => $invoice->id,
+            'description' => 'Premium rice',
+            'quantity' => 3,
+        ]);
+        $this->assertDatabaseHas('products', [
+            'id' => $product->id,
+            'current_stock' => 2,
+        ]);
+        $this->assertDatabaseHas('stock_movements', [
+            'reference_type' => Invoice::class,
+            'reference_id' => $invoice->id,
+            'quantity' => 2,
+            'movement_type' => 'adjustment',
+        ]);
+        $this->assertDatabaseHas('stock_movements', [
+            'reference_type' => Invoice::class,
+            'reference_id' => $invoice->id,
+            'quantity' => -3,
+            'movement_type' => 'sale',
+        ]);
     }
 }

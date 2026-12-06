@@ -19,8 +19,7 @@ class StockService
         ?string $referenceType = null,
         ?int $referenceId = null,
         ?ProductVariant $variant = null,
-    ): void
-    {
+    ): void {
         DB::transaction(function () use ($business, $product, $quantity, $movementType, $reason, $referenceType, $referenceId, $variant) {
             $lockedProduct = Product::query()->whereKey($product->id)->where('business_id', $business->id)->lockForUpdate()->firstOrFail();
             $lockedVariant = $variant
@@ -35,7 +34,7 @@ class StockService
             $newBalance = round((float) $currentStock + (float) $quantity, 3);
 
             $preventNegative = (bool) data_get($business->settings, 'prevent_negative_stock', true);
-            if ($preventNegative && $newBalance < 0) {
+            if ($preventNegative && $movementType !== 'sale' && $newBalance < 0) {
                 throw new \RuntimeException('Insufficient stock. Negative stock is disabled.');
             }
 

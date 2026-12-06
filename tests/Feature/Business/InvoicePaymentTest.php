@@ -6,6 +6,7 @@ use App\Models\Business;
 use App\Models\Customer;
 use App\Models\Invoice;
 use App\Models\Payment;
+use App\Models\Product;
 use App\Models\User;
 use App\Models\Vendor;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -82,6 +83,75 @@ class InvoicePaymentTest extends TestCase
             'balance_due' => 100,
             'status' => 'issued',
         ]);
+    }
+
+    public function test_paid_part_invoice_can_be_cancelled_without_reversing_receipts_or_stock(): void
+    {
+        [$owner, $business, $invoice] = $this->createOutstandingInvoice();
+        $product = Product::create([
+            'vendor_id' => $business->vendor_id,
+            'business_id' => $business->id,
+            'name' => 'Rice',
+            'type' => 'product',
+            'unit' => 'kg',
+            'selling_price' => 10,
+            'gst_rate' => 0,
+            'current_stock' => 3,
+            'is_active' => true,
+        ]);
+        $invoice->items()->create([
+            'product_id' => $product->id,
+            'description' => 'Rice',
+            'quantity' => 2,
+            'unit' => 'kg',
+            'rate' => 10,
+            'taxable_amount' => 20,
+            'gst_rate' => 0,
+            'cgst' => 0,
+            'sgst' => 0,
+            'igst' => 0,
+            'line_total' => 20,
+        ]);
+        $this->actingAs($owner);
+
+        $this->post(route('business.payments.store'), [
+            'invoice_id' => $invoice->id,
+            'amount' => 40,
+            'payment_date' => '2026-12-06',
+            'method' => 'upi',
+        ])->assertRedirect(route('business.payments.index'));
+
+        $this->get(route('business.invoices.edit', $invoice))->assertForbidden();
+        $this->patch(route('business.invoices.cancel', $invoice))
+            ->assertRedirect(route('business.invoices.index'));
+
+        $this->assertDatabaseHas('invoices', [
+            'id' => $invoice->id,
+            'status' => 'cancelled',
+            'amount_received' => 40,
+            'balance_due' => 60,
+        ]);
+        $this->assertDatabaseHas('payments', [
+            'business_id' => $business->id,
+            'amount' => 40,
+            'party_id' => $invoice->customer_id,
+        ]);
+        $this->assertDatabaseHas('products', [
+            'id' => $product->id,
+            'current_stock' => 3,
+        ]);
+
+        $this->from(route('business.payments.create'))
+            ->post(route('business.payments.store'), [
+                'invoice_id' => $invoice->id,
+                'amount' => 10,
+                'payment_date' => '2026-12-06',
+                'method' => 'cash',
+            ])
+            ->assertRedirect(route('business.payments.create'))
+            ->assertSessionHasErrors('invoice_id');
+
+        $this->assertSame(1, Payment::where('business_id', $business->id)->count());
     }
 
     /**

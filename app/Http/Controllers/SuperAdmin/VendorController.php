@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\SuperAdmin;
 
 use App\Http\Controllers\Controller;
+use App\Models\Business;
 use App\Models\User;
 use App\Models\Vendor;
 use App\Services\Audit\AuditLogger;
@@ -38,12 +39,25 @@ class VendorController extends Controller
             'mobile' => ['nullable', 'string', 'max:20'],
             'address' => ['nullable', 'string', 'max:1000'],
             'status' => ['required', 'in:active,suspended,inactive'],
+            'business_name' => ['nullable', 'string', 'max:150'],
+            'business_legal_name' => ['nullable', 'string', 'max:150'],
+            'business_gstin' => ['nullable', 'string', 'size:15'],
+            'business_state' => ['nullable', 'string', 'max:100'],
+            'business_state_code' => ['nullable', 'string', 'size:2'],
+            'business_address' => ['nullable', 'string', 'max:1000'],
         ]);
 
         $temporaryPassword = Str::random(16).'A1!';
 
         $vendor = DB::transaction(function () use ($validated, $temporaryPassword) {
-            $vendor = Vendor::create($validated);
+            $vendor = Vendor::create(collect($validated)->only([
+                'name',
+                'owner_name',
+                'email',
+                'mobile',
+                'address',
+                'status',
+            ])->all());
             $owner = User::create([
                 'vendor_id' => $vendor->id,
                 'name' => $validated['owner_name'],
@@ -55,6 +69,16 @@ class VendorController extends Controller
                 'is_active' => $validated['status'] === 'active',
             ]);
             $owner->assignRole('Vendor Owner');
+            Business::create([
+                'vendor_id' => $vendor->id,
+                'name' => ($validated['business_name'] ?? null) ?: $validated['name'],
+                'legal_name' => $validated['business_legal_name'] ?? null,
+                'gstin' => $validated['business_gstin'] ?? null,
+                'state' => $validated['business_state'] ?? null,
+                'state_code' => $validated['business_state_code'] ?? null,
+                'address' => $validated['business_address'] ?? $validated['address'] ?? null,
+            ]);
+
             return $vendor;
         });
 
@@ -71,6 +95,7 @@ class VendorController extends Controller
         $vendor->update($validated);
         $vendor->users()->update(['is_active' => $vendor->status === 'active']);
         app(AuditLogger::class)->record($request, 'vendor.status_changed', Vendor::class, $vendor->id, $before, $validated);
+
         return back()->with('success', 'Vendor status updated.');
     }
 }
