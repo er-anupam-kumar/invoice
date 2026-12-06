@@ -5,10 +5,13 @@ namespace App\Http\Controllers\Vendor;
 use App\Http\Controllers\Controller;
 use App\Models\Business;
 use App\Models\User;
+use App\Models\Vendor;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Spatie\Permission\Models\Role;
 
 class StaffController extends Controller
@@ -44,17 +47,32 @@ class StaffController extends Controller
         }
 
         $temporaryPassword = Str::random(16).'A1!';
-        $staff = User::create([
-            'vendor_id' => $owner->vendor_id,
-            'name' => $validated['name'],
-            'email' => $validated['email'],
-            'mobile' => $validated['mobile'] ?? null,
-            'password' => Hash::make($temporaryPassword),
-            'must_change_password' => true,
-            'is_active' => true,
-        ]);
-        $staff->assignRole($validated['role']);
-        $staff->businesses()->sync($validated['business_ids']);
+        DB::transaction(function () use ($owner, $validated, $temporaryPassword): void {
+            $vendor = Vendor::query()->lockForUpdate()->findOrFail($owner->vendor_id);
+            $staffLimit = $vendor->currentSubscription()?->plan?->max_staff;
+            $activeStaffCount = User::query()
+                ->where('vendor_id', $owner->vendor_id)
+                ->where('is_active', true)
+                ->where('id', '<>', $owner->id)
+                ->count();
+            if ($staffLimit !== null && $activeStaffCount >= $staffLimit) {
+                throw ValidationException::withMessages([
+                    'subscription' => "Your current plan allows up to {$staffLimit} active staff accounts.",
+                ]);
+            }
+
+            $staff = User::create([
+                'vendor_id' => $owner->vendor_id,
+                'name' => $validated['name'],
+                'email' => $validated['email'],
+                'mobile' => $validated['mobile'] ?? null,
+                'password' => Hash::make($temporaryPassword),
+                'must_change_password' => true,
+                'is_active' => true,
+            ]);
+            $staff->assignRole($validated['role']);
+            $staff->businesses()->sync($validated['business_ids']);
+        });
 
         return back()->with(['success' => 'Staff account created.', 'temporary_password' => $temporaryPassword]);
     }

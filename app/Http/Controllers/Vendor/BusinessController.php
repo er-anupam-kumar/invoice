@@ -5,6 +5,8 @@ namespace App\Http\Controllers\Vendor;
 use App\Http\Controllers\Controller;
 use App\Models\Business;
 use App\Models\BusinessBankAccount;
+use App\Models\Vendor;
+use Illuminate\Validation\ValidationException;
 use App\Services\Audit\AuditLogger;
 use App\Services\Tenancy\BusinessContext;
 use Illuminate\Http\RedirectResponse;
@@ -49,6 +51,14 @@ class BusinessController extends Controller
         ]);
 
         $business = DB::transaction(function () use ($validated, $user): Business {
+            $vendor = Vendor::query()->lockForUpdate()->findOrFail($user->vendor_id);
+            $businessLimit = $vendor->currentSubscription()?->plan?->max_businesses;
+            if ($businessLimit !== null && $vendor->businesses()->where('is_active', true)->count() >= $businessLimit) {
+                throw ValidationException::withMessages([
+                    'subscription' => "Your current plan allows up to {$businessLimit} active businesses.",
+                ]);
+            }
+
             $business = Business::create(array_merge(collect($validated)->except([
                 'bank_account_name',
                 'bank_account_number',

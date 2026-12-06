@@ -1,0 +1,149 @@
+<?php
+
+namespace Tests\Feature\SuperAdmin;
+
+use App\Models\SubscriptionPlan;
+use App\Models\Business;
+use App\Models\User;
+use App\Models\Vendor;
+use App\Models\VendorSubscription;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Spatie\Permission\Models\Role;
+use Tests\TestCase;
+
+class SubscriptionManagementTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_super_admin_can_create_plans_and_replace_a_vendor_subscription(): void
+    {
+        $this->travelTo('2026-12-06 12:00:00');
+        $admin = User::factory()->create();
+        $admin->assignRole(Role::findOrCreate('Super Admin', 'web'));
+        $vendor = Vendor::create([
+            'name' => 'Vendor',
+            'owner_name' => 'Owner',
+            'email' => 'owner@example.com',
+            'status' => 'active',
+        ]);
+        $this->actingAs($admin);
+
+        $this->post(route('super.subscription-plans.store'), [
+            'name' => 'Growth',
+            'code' => 'growth',
+            'monthly_price' => 999,
+            'yearly_price' => 9990,
+            'max_businesses' => 3,
+            'max_staff' => 10,
+            'features' => "GST invoices\nInventory",
+        ])->assertRedirect(route('super.subscriptions.index'));
+
+        $plan = SubscriptionPlan::where('code', 'growth')->firstOrFail();
+        $this->assertSame(['GST invoices', 'Inventory'], $plan->features);
+
+        $this->post(route('super.subscriptions.assign'), [
+            'vendor_id' => $vendor->id,
+            'subscription_plan_id' => $plan->id,
+            'status' => 'trialing',
+            'starts_at' => '2026-12-01',
+            'ends_at' => '2026-12-31',
+            'notes' => 'Initial trial',
+        ])->assertRedirect(route('super.subscriptions.index'));
+
+        $firstSubscription = VendorSubscription::where('vendor_id', $vendor->id)->firstOrFail();
+        $this->assertDatabaseHas('vendor_subscriptions', [
+            'id' => $firstSubscription->id,
+            'status' => 'trialing',
+        ]);
+        $this->assertSame('2026-12-31', $firstSubscription->trial_ends_at->toDateString());
+
+        $this->post(route('super.subscriptions.assign'), [
+            'vendor_id' => $vendor->id,
+            'subscription_plan_id' => $plan->id,
+            'status' => 'active',
+            'starts_at' => '2026-12-06',
+            'ends_at' => null,
+        ])->assertRedirect(route('super.subscriptions.index'));
+
+        $this->assertDatabaseHas('vendor_subscriptions', [
+            'id' => $firstSubscription->id,
+            'status' => 'cancelled',
+        ]);
+        $this->assertDatabaseHas('vendor_subscriptions', [
+            'vendor_id' => $vendor->id,
+            'status' => 'active',
+            'canceled_at' => null,
+        ]);
+        $activeSubscription = VendorSubscription::where('vendor_id', $vendor->id)
+            ->where('status', 'active')
+            ->firstOrFail();
+        $this->assertSame('2026-12-06', $activeSubscription->starts_at->toDateString());
+
+        $owner = User::factory()->create(['vendor_id' => $vendor->id]);
+        $owner->assignRole(Role::findOrCreate('Vendor Owner', 'web'));
+        $this->actingAs($owner)
+            ->get(route('vendor.subscription.index'))
+            ->assertOk()
+            ->assertSee('Growth')
+            ->assertSee('₹ 999.00');
+    }
+
+    public function test_active_plan_limits_business_and_staff_creation(): void
+    {
+        $this->travelTo('2026-12-06 12:00:00');
+        $vendor = Vendor::create([
+            'name' => 'Vendor',
+            'owner_name' => 'Owner',
+            'email' => 'owner@example.com',
+            'status' => 'active',
+        ]);
+        $plan = SubscriptionPlan::create([
+            'name' => 'Starter',
+            'code' => 'starter',
+            'monthly_price' => 100,
+            'max_businesses' => 1,
+            'max_staff' => 1,
+            'is_active' => true,
+        ]);
+        VendorSubscription::create([
+            'vendor_id' => $vendor->id,
+            'subscription_plan_id' => $plan->id,
+            'status' => 'active',
+            'starts_at' => '2026-12-01',
+        ]);
+        $owner = User::factory()->create(['vendor_id' => $vendor->id]);
+        $owner->assignRole(Role::findOrCreate('Vendor Owner', 'web'));
+        $this->actingAs($owner);
+
+        $businessData = [
+            'name' => 'First Business',
+            'invoice_start_number' => 1,
+            'invoice_number_digits' => 6,
+        ];
+        $this->post(route('vendor.businesses.store'), $businessData)
+            ->assertRedirect(route('vendor.businesses.index'));
+        $business = Business::where('vendor_id', $vendor->id)->firstOrFail();
+
+        $this->from(route('vendor.businesses.index'))
+            ->post(route('vendor.businesses.store'), array_merge($businessData, ['name' => 'Second Business']))
+            ->assertRedirect(route('vendor.businesses.index'))
+            ->assertSessionHasErrors(['subscription' => 'Your current plan allows up to 1 active businesses.']);
+
+        Role::findOrCreate('Accountant', 'web');
+        $staffData = [
+            'name' => 'First Staff',
+            'email' => 'first-staff@example.com',
+            'role' => 'Accountant',
+            'business_ids' => [$business->id],
+        ];
+        $this->post(route('vendor.staff.store'), $staffData)->assertRedirect();
+
+        $this->from(route('vendor.staff.index'))
+            ->post(route('vendor.staff.store'), array_merge($staffData, [
+                'name' => 'Second Staff',
+                'email' => 'second-staff@example.com',
+            ]))
+            ->assertRedirect(route('vendor.staff.index'))
+            ->assertSessionHasErrors(['subscription' => 'Your current plan allows up to 1 active staff accounts.']);
+    }
+}

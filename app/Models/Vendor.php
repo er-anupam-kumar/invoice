@@ -35,4 +35,22 @@ class Vendor extends Model
     {
         return $this->hasMany(Business::class);
     }
+
+    public function subscriptions(): HasMany
+    {
+        return $this->hasMany(VendorSubscription::class);
+    }
+
+    public function currentSubscription(): ?VendorSubscription
+    {
+        return $this->subscriptions()
+            ->with('plan')
+            ->whereIn('status', ['active', 'trialing'])
+            ->whereDate('starts_at', '<=', today())
+            ->where(function ($query) {
+                $query->whereNull('ends_at')->orWhereDate('ends_at', '>=', today());
+            })
+            ->latest('id')
+            ->first();
+    }
 }

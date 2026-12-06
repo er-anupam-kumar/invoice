@@ -9,6 +9,7 @@
             <div class="col-md-4">
                 <label class="form-label">Product / service name</label>
                 <input name="name" class="form-control" value="{{ old('name') }}" required>
+                <div class="form-text">Search the catalog first. Add pack sizes as variants on an existing product.</div>
             </div>
             <div class="col-md-2">
                 <label class="form-label">Type</label>
@@ -94,6 +95,7 @@
                         </td>
                         <td><span class="badge text-bg-{{ $product->is_active ? 'success' : 'secondary' }}">{{ $product->is_active ? 'Active' : 'Inactive' }}</span></td>
                         <td>
+                            <a href="{{ route('business.products.edit', $product) }}" class="btn btn-sm btn-outline-primary">Edit</a>
                             <form method="POST" action="{{ route('business.products.status', $product) }}">
                                 @csrf @method('PATCH')
                                 <button class="btn btn-sm btn-outline-{{ $product->is_active ? 'danger' : 'success' }}">{{ $product->is_active ? 'Deactivate' : 'Activate' }}</button>

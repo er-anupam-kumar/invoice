@@ -7,6 +7,7 @@ use App\Models\Customer;
 use App\Models\Invoice;
 use App\Models\Product;
 use App\Models\ProductVariant;
+use App\Models\StockMovement;
 use App\Services\Audit\AuditLogger;
 use App\Services\Billing\GstCalculator;
 use App\Services\Billing\InvoiceNumberService;
@@ -14,6 +15,7 @@ use App\Services\Inventory\StockService;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
@@ -43,6 +45,8 @@ class InvoiceController extends Controller
         $productCatalog = $products->map(fn (Product $product): array => [
             'id' => $product->id,
             'name' => $product->name,
+            'sku' => $product->sku,
+            'barcode' => $product->barcode,
             'hsn_sac' => $product->hsn_sac,
             'unit' => $product->unit,
             'selling_price' => $product->selling_price,
@@ -50,6 +54,8 @@ class InvoiceController extends Controller
             'variants' => $product->variants->map(fn (ProductVariant $variant): array => [
                 'id' => $variant->id,
                 'name' => $variant->name,
+                'sku' => $variant->sku,
+                'barcode' => $variant->barcode,
                 'unit' => $variant->unit,
                 'selling_price' => $variant->selling_price,
                 'gst_rate' => $variant->gst_rate,
@@ -70,8 +76,38 @@ class InvoiceController extends Controller
         $business = $request->attributes->get('business');
         abort_unless($business, 403);
 
+        $newCustomerEnabled = $request->boolean('new_customer_enabled');
         $validated = $request->validate([
-            'customer_id' => ['required', 'integer', 'exists:customers,id'],
+            'new_customer_enabled' => ['nullable', 'boolean'],
+            'customer_id' => [
+                Rule::requiredIf(! $newCustomerEnabled),
+                'nullable',
+                'integer',
+                Rule::exists('customers', 'id')
+                    ->where('business_id', $business->id)
+                    ->where('is_active', true)
+                    ->whereNull('deleted_at'),
+            ],
+            'new_customer' => [$newCustomerEnabled ? 'required' : 'nullable', 'array'],
+            'new_customer.name' => [Rule::requiredIf($newCustomerEnabled), 'nullable', 'string', 'max:150'],
+            'new_customer.business_name' => ['nullable', 'string', 'max:150'],
+            'new_customer.gstin' => [
+                'nullable',
+                'string',
+                'size:15',
+                Rule::unique('customers', 'gstin')->where('business_id', $business->id),
+            ],
+            'new_customer.email' => ['nullable', 'email', 'max:255'],
+            'new_customer.phone' => [
+                'nullable',
+                'string',
+                'max:20',
+                function (string $attribute, mixed $value, \Closure $fail) use ($business): void {
+                    if ($attribute === 'new_customer.phone' && \is_string($value) && $value !== '' && $this->customerPhoneExists($value, $business->id)) {
+                        $fail('A customer with this mobile number already exists. Select the existing customer instead.');
+                    }
+                },
+            ],
             'invoice_type' => ['required', 'string', 'max:30'],
             'invoice_date' => ['required', 'date'],
             'due_date' => ['nullable', 'date', 'after_or_equal:invoice_date'],
@@ -87,6 +123,14 @@ class InvoiceController extends Controller
                 'integer',
                 Rule::exists('products', 'id')->where('business_id', $business->id),
             ],
+            'items.*.save_as_product' => ['nullable', 'boolean'],
+            'items.*.sku' => [
+                'nullable',
+                'string',
+                'max:100',
+                Rule::unique('products', 'sku')->where('business_id', $business->id),
+            ],
+            'items.*.opening_stock' => ['nullable', 'numeric', 'min:0'],
             'items.*.variant_id' => [
                 'nullable',
                 'integer',
@@ -101,8 +145,47 @@ class InvoiceController extends Controller
             'items.*.gst_rate' => ['required', 'numeric', 'min:0'],
         ]);
 
-        $customer = Customer::whereKey($validated['customer_id'])->where('business_id', $business->id)->firstOrFail();
-        abort_unless($customer, 403);
+        $newProductSkus = [];
+        foreach ($validated['items'] as $index => $item) {
+            if (empty($item['save_as_product'])) {
+                continue;
+            }
+
+            if (! empty($item['product_id'])) {
+                throw ValidationException::withMessages([
+                    "items.{$index}.save_as_product" => 'Choose an existing product or save a new one, not both.',
+                ]);
+            }
+
+            if (Str::length($item['description']) > 150) {
+                throw ValidationException::withMessages([
+                    "items.{$index}.description" => 'Product names cannot exceed 150 characters.',
+                ]);
+            }
+
+            if ((float) ($item['opening_stock'] ?? 0) < (float) $item['quantity']) {
+                throw ValidationException::withMessages([
+                    "items.{$index}.opening_stock" => 'Opening stock must cover the quantity on this invoice.',
+                ]);
+            }
+
+            if ($this->productNameExists($item['description'], $business->id)) {
+                throw ValidationException::withMessages([
+                    "items.{$index}.description" => 'This product already exists in your catalog. Select it from the product list, or edit it to add a variant.',
+                ]);
+            }
+
+            $sku = $item['sku'] ?? null;
+            if ($sku !== null) {
+                $normalizedSku = Str::lower($sku);
+                if (isset($newProductSkus[$normalizedSku])) {
+                    throw ValidationException::withMessages([
+                        "items.{$index}.sku" => 'Each new product must have a unique SKU.',
+                    ]);
+                }
+                $newProductSkus[$normalizedSku] = true;
+            }
+        }
 
         if ($business->state_code === null || $business->state_code === '') {
             throw ValidationException::withMessages([
@@ -116,7 +199,31 @@ class InvoiceController extends Controller
             $validated['place_of_supply_state_code'],
         );
 
-        $invoice = DB::transaction(function () use ($request, $business, $validated, $customer, $calculation, $numberService, $stockService) {
+        $newCustomerData = $validated['new_customer'] ?? [];
+        $invoice = DB::transaction(function () use ($request, $business, $validated, $newCustomerEnabled, $newCustomerData, $calculation, $numberService, $stockService, $auditor) {
+            if ($newCustomerEnabled) {
+                $customer = Customer::create([
+                    'vendor_id' => $business->vendor_id,
+                    'business_id' => $business->id,
+                    'name' => $newCustomerData['name'],
+                    'business_name' => $newCustomerData['business_name'] ?? null,
+                    'gstin' => $newCustomerData['gstin'] ?? null,
+                    'email' => $newCustomerData['email'] ?? null,
+                    'phone' => $newCustomerData['phone'] ?? null,
+                    'is_active' => true,
+                ]);
+
+                $auditor->record($request, 'customer.created', Customer::class, $customer->id, null, $customer->only([
+                    'name', 'business_name', 'gstin', 'email', 'phone',
+                ]));
+            } else {
+                $customer = Customer::query()
+                    ->whereKey($validated['customer_id'])
+                    ->where('business_id', $business->id)
+                    ->where('is_active', true)
+                    ->firstOrFail();
+            }
+
             $number = $numberService->next($business, CarbonImmutable::parse($validated['invoice_date']));
 
             $invoice = Invoice::create([
@@ -159,6 +266,37 @@ class InvoiceController extends Controller
                         ->with(['variants' => fn ($query) => $query->where('is_active', true)])
                         ->where('business_id', $business->id)
                         ->firstOrFail();
+                } elseif (! empty($item['save_as_product'])) {
+                    $openingStock = (float) $item['opening_stock'];
+                    $product = Product::create([
+                        'vendor_id' => $business->vendor_id,
+                        'business_id' => $business->id,
+                        'name' => $item['description'],
+                        'sku' => $item['sku'] ?? null,
+                        'hsn_sac' => $item['hsn_sac'] ?? null,
+                        'type' => 'product',
+                        'unit' => $item['unit'],
+                        'purchase_price' => 0,
+                        'selling_price' => $rate,
+                        'gst_rate' => $gstRate,
+                        'opening_stock' => $openingStock,
+                        'current_stock' => $openingStock,
+                        'minimum_stock' => 0,
+                        'is_active' => true,
+                    ]);
+
+                    if ($openingStock > 0) {
+                        StockMovement::create([
+                            'vendor_id' => $business->vendor_id,
+                            'business_id' => $business->id,
+                            'product_id' => $product->id,
+                            'quantity' => $openingStock,
+                            'balance_after' => $openingStock,
+                            'movement_type' => 'opening',
+                            'reason' => 'Opening stock recorded while creating invoice product',
+                            'created_by' => $request->user()->id,
+                        ]);
+                    }
                 }
 
                 if (! empty($item['variant_id'])) {
@@ -195,7 +333,7 @@ class InvoiceController extends Controller
                     'line_total' => $taxable + $tax,
                 ]);
 
-                if (! empty($item['product_id'])) {
+                if ($product?->type === 'product') {
                     $stockService->adjust(
                         $business,
                         $product,
@@ -215,6 +353,50 @@ class InvoiceController extends Controller
         $auditor->record($request, 'invoice.created', Invoice::class, $invoice->id, null, $invoice->only(['number', 'grand_total', 'status']));
 
         return redirect()->route('business.invoices.index')->with('success', 'Invoice '.$invoice->number.' created.');
+    }
+
+    private function customerPhoneExists(string $phone, int $businessId): bool
+    {
+        $normalizedPhone = $this->normalizePhone($phone);
+        if (\strlen($normalizedPhone) < 7) {
+            return false;
+        }
+
+        $existingPhones = Customer::query()
+            ->where('business_id', $businessId)
+            ->whereNotNull('phone')
+            ->pluck('phone');
+
+        foreach ($existingPhones as $existingPhone) {
+            if (\is_string($existingPhone) && $this->normalizePhone($existingPhone) === $normalizedPhone) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function normalizePhone(?string $phone): string
+    {
+        $digits = preg_replace('/\D+/', '', $phone ?? '') ?? '';
+
+        if (\strlen($digits) > 10 && str_starts_with($digits, '91')) {
+            return substr($digits, -10);
+        }
+
+        if (\strlen($digits) === 11 && str_starts_with($digits, '0')) {
+            return substr($digits, 1);
+        }
+
+        return $digits;
+    }
+
+    private function productNameExists(string $name, int $businessId): bool
+    {
+        return Product::query()
+            ->where('business_id', $businessId)
+            ->whereRaw('LOWER(TRIM(name)) = ?', [Str::lower(trim($name))])
+            ->exists();
     }
 
     public function pdf(Request $request, Invoice $invoice)
