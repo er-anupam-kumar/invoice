@@ -8,6 +8,7 @@
         table { width: 100%; border-collapse: collapse; }
         td, th { border: 1px solid #444; padding: 3px 4px; vertical-align: middle; }
         .plain td, .plain th { border: 0; }
+        .seller-header, .details, .summary, .totals { table-layout: fixed; }
         .center { text-align: center; }
         .right { text-align: right; }
         .bold { font-weight: bold; }
@@ -20,6 +21,8 @@
         .items td { padding: 3px 2px; }
         .summary { width: 100%; margin-top: 5px; }
         .summary td, .summary th { padding: 3px 5px; }
+        .summary-footer td { vertical-align: bottom; }
+        .signature-space { height: 28px; }
         .bank { margin-top: 7px; }
         .sign { text-align: right; padding-top: 24px; }
         .nowrap { white-space: nowrap; }
@@ -27,7 +30,8 @@
     </style>
 </head>
 <body>
-    <table class="plain">
+    <table class="plain seller-header">
+        <colgroup><col style="width:82%"><col style="width:18%"></colgroup>
         <tr>
             <td class="center">
                 @if($business->logo && file_exists(public_path('storage/'.$business->logo)))
@@ -46,7 +50,13 @@
         </tr>
     </table>
 
-    <table>
+    <table class="details">
+        <colgroup>
+            <col style="width:22%">
+            <col style="width:30%">
+            <col style="width:22%">
+            <col style="width:26%">
+        </colgroup>
         <tr><td class="section" colspan="4">TAX INVOICE</td></tr>
         <tr>
             <td class="field">Invoice Number</td><td>{{ $invoice->number }}</td>
@@ -155,8 +165,9 @@
     </table>
 
     <table class="plain summary">
+        <colgroup><col style="width:58%"><col style="width:42%"></colgroup>
         <tr>
-            <td class="plain" style="width:58%;vertical-align:top">
+            <td class="plain" style="vertical-align:top">
                 <div class="center bold">Total Invoice Amount in words</div>
                 <div class="amount-words">{{ $amountInWords }}</div>
                 <div class="right" style="margin-top:12px">
@@ -178,8 +189,9 @@
                     @endif
                 </div>
             </td>
-            <td class="plain" style="width:42%;vertical-align:top">
-                <table>
+            <td class="plain" style="vertical-align:top">
+                <table class="totals">
+                    <colgroup><col style="width:68%"><col style="width:32%"></colgroup>
                     <tr><td class="field">Subtotal</td><td class="right">₹ {{ number_format((float) $invoice->subtotal, 2) }}</td></tr>
                     @if((float) $invoice->discount_total > 0)
                         <tr><td class="field">Discount</td><td class="right">- ₹ {{ number_format((float) $invoice->discount_total, 2) }}</td></tr>
@@ -198,9 +210,9 @@
                 </table>
             </td>
         </tr>
-        <tr>
+        <tr class="summary-footer">
             <td class="plain muted">Due Date: {{ $invoice->due_date?->format('d-m-Y') ?: '-' }}</td>
-            <td class="plain sign">For, {{ $business->name }}<br><br><br>Authorised Signatory</td>
+            <td class="plain sign">For, {{ $business->name }}<div class="signature-space"></div>Authorised Signatory</td>
         </tr>
     </table>
 </body>
