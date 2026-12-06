@@ -54,17 +54,19 @@ Route::middleware('auth')->group(function () {
     });
 
     Route::prefix('vendor')->name('vendor.')->group(function () {
-        Route::get('/', VendorDashboard::class)->name('dashboard')->middleware('business');
-        Route::get('/businesses', [BusinessController::class, 'index'])->name('businesses.index');
-        Route::post('/businesses', [BusinessController::class, 'store'])->name('businesses.store');
-        Route::post('/businesses/{business}/switch', [BusinessController::class, 'switch'])->name('businesses.switch');
-        Route::get('/staff', [StaffController::class, 'index'])->name('staff.index');
-        Route::post('/staff', [StaffController::class, 'store'])->name('staff.store');
-        Route::delete('/staff/{staff}', [StaffController::class, 'destroy'])->name('staff.destroy');
+        Route::middleware('subscription')->group(function () {
+            Route::get('/', VendorDashboard::class)->name('dashboard')->middleware('business');
+            Route::get('/businesses', [BusinessController::class, 'index'])->name('businesses.index');
+            Route::post('/businesses', [BusinessController::class, 'store'])->name('businesses.store');
+            Route::post('/businesses/{business}/switch', [BusinessController::class, 'switch'])->name('businesses.switch');
+            Route::get('/staff', [StaffController::class, 'index'])->name('staff.index');
+            Route::post('/staff', [StaffController::class, 'store'])->name('staff.store');
+            Route::delete('/staff/{staff}', [StaffController::class, 'destroy'])->name('staff.destroy');
+        });
         Route::get('/subscription', [VendorSubscriptionController::class, 'index'])->name('subscription.index');
     });
 
-    Route::prefix('business')->name('business.')->middleware('business')->group(function () {
+    Route::prefix('business')->name('business.')->middleware(['subscription', 'business'])->group(function () {
         Route::get('/customers', [CustomerController::class, 'index'])->name('customers.index');
         Route::post('/customers', [CustomerController::class, 'store'])->name('customers.store');
         Route::get('/customers/{customer}/edit', [CustomerController::class, 'edit'])->name('customers.edit');

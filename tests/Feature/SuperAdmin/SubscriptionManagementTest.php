@@ -124,6 +124,8 @@ class SubscriptionManagementTest extends TestCase
             ->assertRedirect(route('vendor.businesses.index'));
         $business = Business::where('vendor_id', $vendor->id)->firstOrFail();
 
+        $this->get(route('business.invoices.index'))->assertOk();
+
         $this->from(route('vendor.businesses.index'))
             ->post(route('vendor.businesses.store'), array_merge($businessData, ['name' => 'Second Business']))
             ->assertRedirect(route('vendor.businesses.index'))
@@ -145,5 +147,85 @@ class SubscriptionManagementTest extends TestCase
             ]))
             ->assertRedirect(route('vendor.staff.index'))
             ->assertSessionHasErrors(['subscription' => 'Your current plan allows up to 1 active staff accounts.']);
+    }
+
+    public function test_expired_subscription_redirects_vendor_from_business_work_to_subscription_page(): void
+    {
+        $this->travelTo('2026-12-06 12:00:00');
+        $owner = $this->createVendorOwnerWithSubscription('active', '2026-12-05');
+
+        $this->actingAs($owner)
+            ->get(route('business.invoices.index'))
+            ->assertRedirect(route('vendor.subscription.index'))
+            ->assertSessionHas('error', 'Your subscription has expired or is inactive. Please contact the platform administrator to restore access.');
+
+        $this->get(route('vendor.subscription.index'))
+            ->assertOk()
+            ->assertSee('There is no current active subscription assigned to your vendor account.');
+    }
+
+    public function test_past_due_subscription_redirects_vendor_from_vendor_management(): void
+    {
+        $this->travelTo('2026-12-06 12:00:00');
+        $owner = $this->createVendorOwnerWithSubscription('past_due', '2026-12-31');
+
+        $this->actingAs($owner)
+            ->get(route('vendor.staff.index'))
+            ->assertRedirect(route('vendor.subscription.index'))
+            ->assertSessionHas('error', 'Your subscription has expired or is inactive. Please contact the platform administrator to restore access.');
+    }
+
+    public function test_inactive_plan_redirects_vendor_from_business_work(): void
+    {
+        $this->travelTo('2026-12-06 12:00:00');
+        $owner = $this->createVendorOwnerWithSubscription('active', null, false);
+
+        $this->actingAs($owner)
+            ->get(route('business.invoices.index'))
+            ->assertRedirect(route('vendor.subscription.index'))
+            ->assertSessionHas('error', 'Your subscription has expired or is inactive. Please contact the platform administrator to restore access.');
+    }
+
+    public function test_vendor_without_subscription_history_keeps_existing_access(): void
+    {
+        $vendor = Vendor::create([
+            'name' => 'Vendor',
+            'owner_name' => 'Owner',
+            'email' => 'owner@example.com',
+            'status' => 'active',
+        ]);
+        $owner = User::factory()->create(['vendor_id' => $vendor->id]);
+        $owner->assignRole(Role::findOrCreate('Vendor Owner', 'web'));
+
+        $this->actingAs($owner)
+            ->get(route('vendor.businesses.index'))
+            ->assertOk();
+    }
+
+    private function createVendorOwnerWithSubscription(string $status, ?string $endsAt, bool $planIsActive = true): User
+    {
+        $vendor = Vendor::create([
+            'name' => 'Vendor',
+            'owner_name' => 'Owner',
+            'email' => 'owner@example.com',
+            'status' => 'active',
+        ]);
+        $plan = SubscriptionPlan::create([
+            'name' => 'Starter',
+            'code' => 'starter',
+            'monthly_price' => 100,
+            'is_active' => $planIsActive,
+        ]);
+        VendorSubscription::create([
+            'vendor_id' => $vendor->id,
+            'subscription_plan_id' => $plan->id,
+            'status' => $status,
+            'starts_at' => '2026-12-01',
+            'ends_at' => $endsAt,
+        ]);
+        $owner = User::factory()->create(['vendor_id' => $vendor->id]);
+        $owner->assignRole(Role::findOrCreate('Vendor Owner', 'web'));
+
+        return $owner;
     }
 }

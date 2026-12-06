@@ -50,6 +50,7 @@ class Vendor extends Model
             ->where(function ($query) {
                 $query->whereNull('ends_at')->orWhereDate('ends_at', '>=', today());
             })
+            ->whereHas('plan', fn ($query) => $query->where('is_active', true))
             ->latest('id')
             ->first();
     }
